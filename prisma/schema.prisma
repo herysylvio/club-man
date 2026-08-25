@@ -1,0 +1,402 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum ClubType {
+  LIONS
+  ROTARY
+  KIWANIS
+  CUSTOM
+}
+
+enum UserGlobalRole {
+  SUPER_ADMIN
+  USER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  HONORARY
+  EXEMPT
+  RESIGNED
+}
+
+enum MandateStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum MandateRoleType {
+  PRESIDENT
+  VICE_PRESIDENT
+  SECRETARY
+  ASSISTANT_SECRETARY
+  TREASURER
+  ASSISTANT_TREASURER
+  PROTOCOL
+  PAST_PRESIDENT
+  COMMISSION_LEAD
+  DIRECTOR
+  MEMBER
+}
+
+enum AccountType {
+  OEUVRE          // Caisse Œuvre (Caritative & Dons externes)
+  ADMINISTRATIVE  // Caisse Administrative (Cotisations & Fonctionnement interne)
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+enum TransactionStatus {
+  PENDING
+  VALIDATED
+  REJECTED
+}
+
+enum MeetingType {
+  STATUTORY
+  BOARD
+  COMMISSION
+  GALA
+  ASSEMBLY
+  GENERAL_CONFERENCE
+}
+
+enum MeetingStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  EXCUSED
+  ABSENT
+  LATE
+  GUEST
+}
+
+enum MinutesStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  PUBLISHED
+}
+
+enum DuesPeriodicity {
+  ANNUAL
+  SEMI_ANNUAL
+  QUARTERLY
+  MONTHLY
+}
+
+enum DuesPaymentStatus {
+  PAID
+  PARTIAL
+  PENDING
+  OVERDUE
+}
+
+enum CampaignStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum DocumentCategory {
+  PV
+  STATUTES
+  BYLAWS
+  BUDGET
+  ATTENDANCE
+  RECEIPT
+  GENERAL
+}
+
+enum DocumentVisibility {
+  PUBLIC
+  MEMBERS_ONLY
+  BOARD_ONLY
+}
+
+// ----------------------------------------------------
+// Modèles Principaux
+// ----------------------------------------------------
+
+model Club {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  type        ClubType  @default(LIONS)
+  motto       String?
+  logoUrl     String?
+  district    String?
+  charterDate DateTime?
+  country     String    @default("Madagascar")
+  city        String?
+  currency    String    @default("MGA")
+  timezone    String    @default("Indian/Antananarivo")
+  settings    String?   // JSON settings for custom labels, default dues, etc.
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  memberships  ClubMembership[]
+  mandates     Mandate[]
+  fundAccounts FundAccount[]
+  meetings     Meeting[]
+  duesPlans    DuesPlan[]
+  campaigns    Campaign[]
+  documents    Document[]
+}
+
+model User {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  fullName     String
+  avatarUrl    String?
+  phone        String?
+  globalRole   UserGlobalRole @default(USER)
+  passwordHash String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  memberships ClubMembership[]
+}
+
+model ClubMembership {
+  id           String           @id @default(cuid())
+  userId       String
+  clubId       String
+  status       MembershipStatus @default(ACTIVE)
+  badgeNumber  String?
+  sponsorName  String?
+  occupation   String?
+  address      String?
+  joinedAt     DateTime         @default(now())
+  resignedAt   DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  club         Club             @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  mandateRoles MandateRole[]
+  attendances  Attendance[]
+  memberDues   MemberDues[]
+
+  @@unique([userId, clubId])
+}
+
+model Mandate {
+  id            String        @id @default(cuid())
+  clubId        String
+  label         String        // ex: "2025-2026"
+  startDate     DateTime
+  endDate       DateTime
+  isCurrent     Boolean       @default(false)
+  status        MandateStatus @default(ACTIVE)
+  motto         String?       // Devise du président du mandat
+  themeImageUrl String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  club          Club          @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  mandateRoles  MandateRole[]
+  meetings      Meeting[]
+  transactions  Transaction[]
+  duesPlans     DuesPlan[]
+  campaigns     Campaign[]
+  documents     Document[]
+
+  @@unique([clubId, label])
+}
+
+model MandateRole {
+  id           String          @id @default(cuid())
+  membershipId String
+  mandateId    String
+  roleType     MandateRoleType @default(MEMBER)
+  customTitle  String?         // Titre personnalisé (ex: "Délégué Téléthon", "Protocole Adjoint")
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  membership   ClubMembership  @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  mandate      Mandate         @relation(fields: [mandateId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, mandateId, roleType])
+}
+
+model FundAccount {
+  id             String      @id @default(cuid())
+  clubId         String
+  type           AccountType @default(ADMINISTRATIVE)
+  name           String      // "Caisse Œuvre (Actions Sociales)" ou "Caisse Administrative (Fonctionnement)"
+  description    String?
+  initialBalance Float       @default(0.0)
+  currentBalance Float       @default(0.0)
+  iban           String?
+  currency       String      @default("MGA")
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  club         Club          @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@unique([clubId, type])
+}
+
+model Transaction {
+  id          String            @id @default(cuid())
+  accountId   String
+  mandateId   String
+  type        TransactionType
+  category    String            // "Cotisations", "Dons", "Repas statutaire", "Frais bancaires", "Action Téléthon", etc.
+  amount      Float
+  date        DateTime          @default(now())
+  description String
+  receiptUrl  String?
+  status      TransactionStatus @default(VALIDATED)
+  createdById String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  account     FundAccount       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  mandate     Mandate           @relation(fields: [mandateId], references: [id], onDelete: Cascade)
+}
+
+model Meeting {
+  id           String        @id @default(cuid())
+  clubId       String
+  mandateId    String
+  type         MeetingType   @default(STATUTORY)
+  title        String
+  description  String?
+  scheduledAt  DateTime
+  location     String?
+  address      String?
+  isOnline     Boolean       @default(false)
+  meetingLink  String?
+  mealCost     Float?        @default(0.0)
+  agenda       String?       // Ordre du jour (Markdown / texte)
+  status       MeetingStatus @default(SCHEDULED)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  club         Club          @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  mandate      Mandate       @relation(fields: [mandateId], references: [id], onDelete: Cascade)
+  attendances  Attendance[]
+  minutes      MeetingMinutes?
+}
+
+model Attendance {
+  id           String           @id @default(cuid())
+  meetingId    String
+  membershipId String?
+  status       AttendanceStatus @default(PRESENT)
+  guestName    String?          // Si invité extérieur
+  note         String?          // Ex: "Arrivé à 20h30" ou "Excusé pour raisons pro"
+  checkedInAt  DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  meeting      Meeting          @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  membership   ClubMembership?  @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+}
+
+model MeetingMinutes {
+  id          String        @id @default(cuid())
+  meetingId   String        @unique
+  title       String
+  contentHtml String?
+  contentMd   String
+  aiGenerated Boolean       @default(false)
+  approvedBy  String?       // Nom ou ID du secrétaire/président approbateur
+  status      MinutesStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  meeting     Meeting       @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+}
+
+model DuesPlan {
+  id          String          @id @default(cuid())
+  clubId      String
+  mandateId   String
+  title       String          // "Cotisation Annuelle 2025-2026"
+  totalAmount Float           // ex: 360 EUR
+  periodicity DuesPeriodicity @default(ANNUAL)
+  dueDate     DateTime
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  club        Club            @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  mandate     Mandate         @relation(fields: [mandateId], references: [id], onDelete: Cascade)
+  memberDues  MemberDues[]
+}
+
+model MemberDues {
+  id              String            @id @default(cuid())
+  duesPlanId      String
+  membershipId    String
+  amountDue       Float
+  amountPaid      Float             @default(0.0)
+  status          DuesPaymentStatus @default(PENDING)
+  lastPaymentDate DateTime?
+  notes           String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  duesPlan        DuesPlan          @relation(fields: [duesPlanId], references: [id], onDelete: Cascade)
+  membership      ClubMembership    @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@unique([duesPlanId, membershipId])
+}
+
+model Campaign {
+  id           String         @id @default(cuid())
+  clubId       String
+  mandateId    String
+  title        String         // ex: "Opération Tulipes contre le Cancer", "Banque Alimentaire"
+  description  String?
+  targetAmount Float?
+  raisedAmount Float          @default(0.0)
+  status       CampaignStatus @default(ACTIVE)
+  startDate    DateTime
+  endDate      DateTime?
+  partnerNames String?        // Noms des partenaires (texte ou JSON)
+  imageUrl     String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  club         Club           @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  mandate      Mandate        @relation(fields: [mandateId], references: [id], onDelete: Cascade)
+}
+
+model Document {
+  id         String             @id @default(cuid())
+  clubId     String
+  mandateId  String?
+  title      String
+  category   DocumentCategory   @default(GENERAL)
+  fileUrl    String
+  fileSize   Int?               // en octets
+  fileType   String?            // "application/pdf", "image/png"
+  isPublic   Boolean            @default(false)
+  visibility DocumentVisibility @default(MEMBERS_ONLY)
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  club       Club               @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  mandate    Mandate?           @relation(fields: [mandateId], references: [id], onDelete: SetNull)
+}
